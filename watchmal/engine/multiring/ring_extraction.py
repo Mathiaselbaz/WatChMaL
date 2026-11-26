@@ -41,11 +41,11 @@ class Ring:
 class RingConfig:
     """Everything that changes the rings, in one place."""
     split_method: str = "map"            # map | bayes | count
-    ring_pe_threshold: float = 80.0      # a ring exists iff it carries this much charge
-    ring_mass_threshold: float = 0.0
-    temperature: float = 1.0
+    ring_pe_threshold: float = 240.0     # a ring exists iff it carries this much charge
+    ring_mass_threshold: float = 500.0
+    temperature: float = 1.25
     tta_views: str = ""
-    dominant_frac_threshold: float = 0.99
+    dominant_frac_threshold: float = 0.95
     min_charge_pe: float = 1e-4
     max_rings: int = 4
     background_charge_scale: float = 1.0
@@ -283,7 +283,7 @@ class RingSegmentor:
                      if self.cfg.fold_background else raw)
 
         n_photons = self.digitizer.map_n_from_q_array(q).astype(np.float32)
-        dominated, owner = self._dominant(frac, present)
+        dominated, owner = self._dominant(split / np.clip(split[:, present].sum(axis=1, keepdims=True), 1e-12, None), present)
         shared = ~dominated
 
         rings = []
