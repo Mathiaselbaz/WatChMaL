@@ -41,13 +41,13 @@ class Ring:
 class RingConfig:
     """Everything that changes the rings, in one place."""
     split_method: str = "map"            # map | bayes | count
-    ring_pe_threshold: float = 240.0     # a ring exists iff it carries this much charge
-    ring_mass_threshold: float = 500.0
+    ring_pe_threshold: float = 200.0     # a ring exists iff it carries this much charge
+    ring_mass_threshold: float = 0.0
     temperature: float = 1.25
     tta_views: str = ""
     dominant_frac_threshold: float = 0.95
     min_charge_pe: float = 1e-4
-    max_rings: int = 4
+    max_rings: int = 8
     background_charge_scale: float = 1.0
     noise_fraction: float = 1.0
     fold_background: bool = True
