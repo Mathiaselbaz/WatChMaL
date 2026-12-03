@@ -146,7 +146,7 @@ def build_model_from_train_output(
     ckpt = Path(train_output_dir) / ckpt_name
     if not ckpt.exists():
         raise FileNotFoundError(f"Checkpoint not found: {ckpt}")
-    state = torch.load(str(ckpt), map_location="cpu")
+    state = torch.load(str(ckpt), map_location="cpu", weights_only=False)
     state_dict = state["state_dict"] if isinstance(state, dict) and "state_dict" in state else state
     missing, unexpected = model.load_state_dict(state_dict, strict=strict)
     if missing or unexpected:
