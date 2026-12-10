@@ -18,13 +18,15 @@ The scripts under tutorial/ are for smoke runs only. No data is moved to a `tmp`
 - [The config groups](#the-config-groups)
 - [Hydra survival kit](#hydra-survival-kit)
 
+**[Part 3 — Use the trained multi-ring network](#part-3--use-the-trained-multi-ring-network)** — segment WCSim events into rings with the API
+
 More focused docs:
 
 - `tutorial/launch/caverns/README.md` — the launch scripts, no container (interactive, SLURM, evaluate)
 - `tutorial/launch/caverns/container/README.md` — container-based launching (smoke test, multi-ring)
 - `watchmal/model/README.md` — the available models and how to add your own
 - `tutorial/config/caverns/data/dataset/README.md` — the dataset classes: what each is for and why
-- `tutorial/multiring_ring_segmentation_api_cclyon.ipynb` — minimal example of the multi-ring segmentation and ring-count API (CC-Lyon paths)
+- `tutorial/multiring_ring_segmentation_api_cclyon.ipynb` — minimal example of the multi-ring segmentation and ring-count API on a WCSim file (CC-Lyon paths)
 - `docs/cclyon_available_containers.md` — ready-to-use apptainer images on CC-Lyon
 - `docs/cclyon_available_detectors.md` — detectors, models and reference datasets on CC-Lyon
 - `docs/cclyon_user_specific_paths.md` — every user-specific path in the tutorials: change it or keep it?
@@ -280,8 +282,6 @@ Then:
 
 Part 2 explains what all the pieces mean.
 
----
-
 # Part 2 — Configuration guide
 
 ## How a run is assembled
@@ -400,3 +400,59 @@ path, so you pass the root of your config tree: `hydra.searchpath=[config]` (or
 
 Full Hydra docs: [https://hydra.cc/docs/intro/](https://hydra.cc/docs/intro/) (this repo uses `version_base=1.1`), and
 `python main.py --hydra-help`.
+
+---
+
+# Part 3 — Use the trained multi-ring network
+
+The trained multi-ring network and the files of its inference are in the
+[ml_segmentation_files](https://git.hyperk.org/hyperk/recon/ml_segmentation_files) repository
+(stored with git LFS: run `git lfs install` before cloning). `MultiRingSegmenter` takes the hits of
+one event and returns its rings; `read_wcsim` makes these hits from a WCSim ROOT file the way the
+training data is made. Needs torch and spconv (the multi-ring image), and ROOT with `libWCSimRoot`
+for the reader. A worked example on one event is in `tutorial/multiring_ring_segmentation_api_cclyon.ipynb`.
+
+```python
+import torch
+from watchmal.engine.multiring.segmentation import MultiRingSegmenter
+from watchmal.dataset.multiring.wcsim_reader import read_wcsim, ring_dice
+
+torch.set_num_threads(1)
+F = "/path/to/ml_segmentation_files"
+M = f"{F}/segmentation_network_weights"
+seg = MultiRingSegmenter(M, dict(
+    stats_cache_path=f"{M}/feature_stats_2500_ctx.npz",
+    digitizer_mapping_path=f"{F}/segmentation_digitizer_mapping.npz",
+    lut_crossovers_path=f"{F}/lut_crossovers_optimized.txt",
+    tta_views="r0, r1, r2, r3, r0z, r1z, r2z, r3z",
+), device="cpu")
+for ev in read_wcsim("wcsim_output.root", add_true_hit=True, add_true_parent=True):
+    rings = seg.segment(ev["xyz"], ev["q"], ev["t"], ev["tube_id"])
+    n = seg.count_rings(ev["xyz"], ev["q"], ev["t"], ev["tube_id"])
+    print(ring_dice(rings, ev))
+```
+
+- `segment` returns a list of `Ring(ring_id, tube_id, charge_pe, time_ns)`; `count_rings` only the
+  number of rings. `tta_views` averages the network over 8 rotated and mirrored copies of the event.
+- On CPU, run with one thread (`torch.set_num_threads(1)` or `OMP_NUM_THREADS=1`) and parallelise over
+  events: with spconv 2.3.8 the network output changes from call to call with more than one thread
+  (up to 1 in probability on part of the voxels). With one thread the output is reproducible.
+- Speed on one CPU thread (beam events, about 6000 hits): 4.6 s per event with the 8 views, 0.35 s
+  with one view (`tta_views="r0"`).
+- The charge split of shared hits is random (seeded per segmenter, `poisson_seed`), so two calls on
+  the same event give slightly different rings; a new segmenter repeats the same sequence.
+- Hits from another source must follow the same convention: one hit per PMT (the earliest
+  digit), in PMT order, PMT position in cm, charge in p.e., raw WCSim digit time in ns.
+- `read_wcsim` takes the digits of all the triggers of the event, as the training data.
+  `first_trigger=True` takes those of the first trigger only, the input Coral gives the network:
+  with it and the same settings as the Coral `[ml]` section, the rings are identical to those of
+  Coral (checked on 200 beam events).
+- `add_true_hit` adds `true_frac`, the share of each true ring in the true photons of each hit
+  (column 0: no ring, e.g. dark noise), and `true_track_id`; `add_true_parent` adds the vertex and
+  the pdg code, energy and direction of the particle of each true ring. `ring_dice` gives the charge
+  dice of each true ring with its predicted ring, matched one to one.
+- The true rings are all the primary particles with photons in the event, faint ones included.
+  To compare with the technote, keep the resolvable rings (true charge above 500 p.e., and at least
+  half of it on PMTs where the ring is the brightest particle).
+- The ring admission and digitization defaults are those of the trained network (`RingConfig` in
+  `watchmal/engine/multiring/ring_extraction.py`).
